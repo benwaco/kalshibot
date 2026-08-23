@@ -122,17 +122,9 @@ class OrderExecutor extends BaseSkill {
 
     try {
       const clientOrderId = `bot-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
-      const orderData = {
-        ticker: signal.ticker,
-        action: 'buy',
-        side: signal.side,
-        count: signal.contracts,
-        type: 'limit',
-        client_order_id: clientOrderId,
-      };
-
-      if (signal.side === 'yes') orderData.yes_price = signal.priceCents;
-      else orderData.no_price = signal.priceCents;
+      if (!Number.isFinite(signal.priceDecimal) || signal.priceDecimal <= 0 || signal.priceDecimal >= 1) throw new Error('Invalid execution price');
+      const orderData = kalshiSkill.getClient().buildOrder({ ticker: signal.ticker, clientOrderId,
+        action: 'buy', outcomeSide: signal.side, count: signal.contracts, priceDecimal: signal.priceDecimal });
 
       state.updateIntent({
         status: 'executing',
@@ -144,24 +136,23 @@ class OrderExecutor extends BaseSkill {
 
       const order = await kalshiSkill.getClient().placeOrder(orderData);
 
-      console.log(`[OrderExecutor] Order ${order.order_id}: ${order.status} | Filled: ${order.fill_count || 0}/${signal.contracts}`);
+      console.log(`[OrderExecutor] Order ${order.orderId}: ${order.status} | Filled: ${order.fillCount}/${signal.contracts}`);
 
       // Log order
       analyticsSkill.logOrderDirect({
-        order_id: order.order_id, client_order_id: clientOrderId,
+        order_id: order.orderId, client_order_id: clientOrderId,
         ticker: signal.ticker, side: signal.side, action: 'buy',
         price_cents: signal.priceCents, count: signal.contracts,
-        status: order.status, fill_count: order.fill_count || 0,
-        taker_fill_cost: order.taker_fill_cost || 0,
-        taker_fees: order.taker_fees || 0, close_time: signal.closeTime,
+        status: order.status, fill_count: order.fillCount,
+        taker_fill_cost: 0, taker_fees: order.averageFeePaid || 0, close_time: signal.closeTime,
       }, signalId);
 
       // Add to pending orders
       const pendingOrder = {
-        orderId: order.order_id, clientOrderId,
+        orderId: order.orderId, clientOrderId,
         ticker: signal.ticker, signalType: signal.type,
         side: signal.side, contracts: signal.contracts,
-        fillCount: order.fill_count || 0,
+        fillCount: order.fillCount,
         priceCents: signal.priceCents, priceDecimal: signal.priceDecimal,
         reservedCost: cost, edge: signal.edge, modelProb: signal.modelProb,
         reason: signal.reason, placedAt: Date.now(),
@@ -198,7 +189,7 @@ class OrderExecutor extends BaseSkill {
       // Refresh balance
       await kalshiSkill.getClient().fetchBalance();
 
-      return { signal: signal.ticker, status: 'executed', orderId: order.order_id };
+      return { signal: signal.ticker, status: 'executed', orderId: order.orderId };
     } catch (err) {
       const detail = err.response
         ? `${err.response.status} - ${JSON.stringify(err.response.data)}`

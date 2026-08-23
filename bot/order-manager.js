@@ -41,11 +41,13 @@ class OrderManager {
    * Called by engine.executeSignal() after Kalshi returns order confirmation.
    */
   addPendingOrder(orderInfo) {
+    const immediateFills = orderInfo.fillCount || 0;
+    orderInfo.fillCount = 0;
     this.state.addPendingOrder(orderInfo);
 
     // If the order was already (partially) filled at placement, process immediately
-    if (orderInfo.fillCount > 0) {
-      this._processFill(orderInfo, orderInfo.fillCount, 'placement');
+    if (immediateFills > 0) {
+      this._processFill(orderInfo, immediateFills, 'placement');
     }
   }
 
@@ -78,7 +80,7 @@ class OrderManager {
     const kalshiOrder = await this.kalshi.getOrder(pendingOrder.orderId);
     if (!kalshiOrder) return;
 
-    const currentFills = kalshiOrder.fill_count || 0;
+    const currentFills = kalshiOrder.fillCount || 0;
     const prevFills = pendingOrder.fillCount || 0;
     const status = kalshiOrder.status;
 
@@ -174,7 +176,7 @@ class OrderManager {
    * If fully cancelled with 0 fills, just clean up.
    */
   _finalizePendingOrder(pendingOrder, kalshiOrder) {
-    const fills = kalshiOrder.fill_count || 0;
+    const fills = kalshiOrder.fillCount || 0;
 
     // Update DB
     if (this.db) {
@@ -182,8 +184,8 @@ class OrderManager {
         pendingOrder.orderId,
         kalshiOrder.status,
         fills,
-        kalshiOrder.taker_fill_cost || 0,
-        kalshiOrder.taker_fees || 0
+        kalshiOrder.takerFillCost || 0,
+        kalshiOrder.takerFees || 0
       );
     }
 

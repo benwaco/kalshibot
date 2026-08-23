@@ -92,7 +92,7 @@ class SignalGenerator extends BaseSkill {
 
       const openPrice = state.marketOpenPrices[market.ticker];
       if (!openPrice) continue;
-      if (!market.yesAsk || !market.noAsk) continue;
+      if (![market.yesAsk, market.noAsk].every(p => Number.isFinite(p) && p > 0 && p < 1)) continue;
 
       const yesInRange = market.yesAsk >= this.minContractPrice && market.yesAsk <= this.maxContractPrice;
       const noInRange = market.noAsk >= this.minContractPrice && market.noAsk <= this.maxContractPrice;

@@ -65,17 +65,17 @@ class PositionManager extends BaseSkill {
 
     try {
       const sellOrder = await kalshiSkill.getClient().sellPosition(
-        tp.ticker, tp.side, tp.contracts, tp.sellPriceCents
+        tp.ticker, tp.side, tp.contracts, tp.sellPriceDecimal
       );
 
-      if (sellOrder.status === 'executed' || sellOrder.fill_count > 0) {
+      if (sellOrder.status === 'executed' || sellOrder.fillCount > 0) {
         const position = state.openPositions.find(p => p.orderId === tp.orderId);
         const pnl = ((tp.sellPriceDecimal - (position?.priceDecimal || 0)) || 0) *
-          (sellOrder.fill_count || tp.contracts);
+          (sellOrder.fillCount || tp.contracts);
 
         state.closePosition(tp.orderId, {
           won: pnl > 0, pnl,
-          payout: tp.sellPriceDecimal * (sellOrder.fill_count || tp.contracts),
+          payout: tp.sellPriceDecimal * (sellOrder.fillCount || tp.contracts),
           cost: position?.totalCost || 0,
           exitType: 'TAKE_PROFIT',
         });
@@ -111,7 +111,7 @@ class PositionManager extends BaseSkill {
     }
 
     const order = await kalshiSkill.getClient().getOrder(orderId);
-    const filled = order.fill_count || 0;
+    const filled = order.fillCount || 0;
 
     if (filled === 0) {
       state.openPositions = state.openPositions.filter(p => p.orderId !== orderId);
@@ -128,13 +128,12 @@ class PositionManager extends BaseSkill {
     }
 
     const won = position.side === market.result;
-    const costCents = (order.taker_fill_cost || 0) + (order.taker_fees || 0);
-    const costDollars = costCents / 100;
+    const costDollars = (order.takerFillCost || 0) + (order.makerFillCost || 0) + (order.takerFees || 0) + (order.makerFees || 0);
     const payout = won ? filled * 1.00 : 0;
     const pnl = payout - costDollars;
 
     // Update DB
-    analyticsSkill.updateOrderDirect(orderId, 'settled', filled, order.taker_fill_cost || 0, order.taker_fees || 0);
+    analyticsSkill.updateOrderDirect(orderId, 'settled', filled, order.takerFillCost || 0, order.takerFees || 0);
     analyticsSkill.logMarketSnapshotDirect(market, state.btcPrice.binance, 'settlement');
 
     state.closePosition(orderId, {
