@@ -93,8 +93,8 @@ class KalshiMarketData extends BaseSkill {
       }
 
       case 'sell-position': {
-        const { ticker, side, count, priceCents } = task.params || {};
-        const order = await this.client.sellPosition(ticker, side, count, priceCents);
+        const { ticker, side, count, priceDecimal } = task.params || {};
+        const order = await this.client.sellPosition(ticker, side, count, priceDecimal);
         return { order };
       }
 
@@ -110,7 +110,7 @@ class KalshiMarketData extends BaseSkill {
       const processed = [];
 
       for (const m of markets) {
-        const closeTime = new Date(m.close_time).getTime();
+        const closeTime = m.closeTime;
         if (closeTime <= now) continue;
 
         const ticker = m.ticker;
@@ -119,20 +119,7 @@ class KalshiMarketData extends BaseSkill {
         }
 
         processed.push({
-          ticker,
-          eventTicker: m.event_ticker,
-          title: m.title,
-          openTime: new Date(m.open_time).getTime(),
-          closeTime,
-          yesBid: m.yes_bid / 100,
-          yesAsk: m.yes_ask / 100,
-          noBid: m.no_bid / 100,
-          noAsk: m.no_ask / 100,
-          yesBidCents: m.yes_bid,
-          yesAskCents: m.yes_ask,
-          noBidCents: m.no_bid,
-          noAskCents: m.no_ask,
-          lastPrice: m.last_price / 100,
+          ...m,
           minutesUntilClose: Math.floor((closeTime - now) / 60000),
           secondsUntilClose: Math.floor((closeTime - now) / 1000),
           status: m.status,
@@ -178,7 +165,8 @@ class KalshiMarketData extends BaseSkill {
       for (const pos of state.openPositions) {
         const market = refreshed.find(m => m.ticker === pos.ticker);
         if (!market) continue;
-        const currentBid = pos.side === 'yes' ? (market.yesBid || 0) : (market.noBid || 0);
+        const currentBid = pos.side === 'yes' ? market.yesBid : market.noBid;
+        if (!Number.isFinite(currentBid)) continue;
         unrealized += (currentBid - pos.priceDecimal) * (pos.filledContracts || pos.contracts);
       }
       state.updateUnrealizedPnL(unrealized);
@@ -206,10 +194,7 @@ class KalshiMarketData extends BaseSkill {
 
       // Build maps
       const kalshiMap = new Map();
-      for (const kp of kalshiPositions) {
-        if (kp.yes_sub_total > 0) kalshiMap.set(`${kp.ticker}:yes`, { ticker: kp.ticker, side: 'yes', contracts: kp.yes_sub_total });
-        if (kp.no_sub_total > 0) kalshiMap.set(`${kp.ticker}:no`, { ticker: kp.ticker, side: 'no', contracts: kp.no_sub_total });
-      }
+      for (const kp of kalshiPositions) if (kp.side && kp.contracts > 0) kalshiMap.set(`${kp.ticker}:${kp.side}`, kp);
 
       const localMap = new Map();
       for (const lp of localPositions) {

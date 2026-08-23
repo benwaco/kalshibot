@@ -26,7 +26,7 @@ const PORT = process.env.PORT || 3333;
 const config = {
   KALSHI_API_KEY: process.env.KALSHI_API_KEY,
   KALSHI_PRIVATE_KEY_PATH: process.env.KALSHI_PRIVATE_KEY_PATH || './kalshi_private_key.pem',
-  KALSHI_API_BASE: process.env.KALSHI_API_BASE || 'https://api.elections.kalshi.com',
+  KALSHI_API_BASE: process.env.KALSHI_API_BASE || 'https://external-api.kalshi.com',
 
   POLYMARKET_GAMMA_API: 'https://gamma-api.polymarket.com',
   POLYMARKET_CLOB_API: 'https://clob.polymarket.com',

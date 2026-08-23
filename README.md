@@ -1,5 +1,20 @@
 # KALSHIBOT
 
+> **Supported runtime:** Node.js 20 or newer. The agentic `npm start` architecture is the only supported trading path. `npm run legacy` is intentionally disabled because the legacy implementation uses retired Kalshi schemas.
+
+## Current setup
+
+```bash
+git clone <your-fork-url>
+cd kalshibot
+npm install
+cp .env.example .env
+```
+
+Set `KALSHI_API_KEY` and `KALSHI_PRIVATE_KEY_PATH` in `.env`; never commit either the file or PEM. The default production host is `https://external-api.kalshi.com`. Supabase is optional: without its variables, local SQLite/state storage remains available.
+
+Start Mission Control with `npm start`, then open `http://localhost:3333`. Run the mocked regression suite with `npm test`; it never sends live orders.
+
 **Autonomous multi-strategy trading system for Bitcoin binary prediction markets.**
 
 Kalshibot exploits structural pricing inefficiencies between Binance spot BTC, Polymarket prediction contracts, and Kalshi's 15-minute rolling Bitcoin markets. It combines a Geometric Brownian Motion probability model, cross-exchange arbitrage detection, and Kelly Criterion position sizing to execute high-frequency, edge-positive trades with full real-time observability.
@@ -358,7 +373,7 @@ Positions that are not exited via take-profit are held to contract settlement:
 2. Poll order fill status -- unfilled orders are removed from tracking
 3. Poll market result (`yes` or `no`)
 4. If not yet settled, retry every 30 seconds
-5. Calculate P&L: `payout - (taker_fill_cost + taker_fees) / 100`
+5. Calculate P&L from normalized dollar-denominated fill costs and fees.
 6. Update statistics, persist state, refresh balance
 
 ---
@@ -396,7 +411,8 @@ Positions that are not exited via take-profit are held to contract settlement:
 | Authentication | RSA-PSS SHA-256 signature (`timestamp_ms + METHOD + path`) |
 | Market discovery | `GET /trade-api/v2/markets?series_ticker=KXBTC15M&status=open` |
 | Market pricing | `GET /trade-api/v2/markets/{ticker}` |
-| Order placement | `POST /trade-api/v2/portfolio/orders` (limit orders only) |
+| Order placement | `POST /trade-api/v2/portfolio/events/orders` (V2 event orders) |
+| Order cancellation | `DELETE /trade-api/v2/portfolio/events/orders/{order_id}` |
 | Balance | `GET /trade-api/v2/portfolio/balance` |
 | Price format | Cents (0-100), converted to decimals internally |
 
@@ -584,4 +600,3 @@ This software is provided for educational and research purposes only. Trading bi
 ---
 
 *Built with Node.js. No external databases. Five dependencies. One objective.*
-

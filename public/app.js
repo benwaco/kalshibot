@@ -238,8 +238,9 @@ function updateMarkets(markets) {
   }
 
   body.innerHTML = markets.map(m => {
-    const combined = (m.yesAsk || 0) + (m.noAsk || 0);
-    const combinedClass = combined < 0.98 ? 'combined-good' : 'combined-bad';
+    const hasCombined = Number.isFinite(m.yesAsk) && Number.isFinite(m.noAsk);
+    const combined = hasCombined ? m.yesAsk + m.noAsk : null;
+    const combinedClass = hasCombined ? (combined < 0.98 ? 'combined-good' : 'combined-bad') : '';
     const timeStr = m.secondsUntilClose != null
       ? formatTime(m.secondsUntilClose)
       : (m.minutesUntilClose || '?') + 'm';
@@ -249,7 +250,7 @@ function updateMarkets(markets) {
         <td style="color: var(--accent)">${m.ticker.split('-').slice(-2).join('-')}</td>
         <td>${cents(m.yesBid)} / ${cents(m.yesAsk)}</td>
         <td>${cents(m.noBid)} / ${cents(m.noAsk)}</td>
-        <td class="${combinedClass}">${(combined * 100).toFixed(0)}¢</td>
+        <td class="${combinedClass}">${hasCombined ? cents(combined) : '--'}</td>
         <td>${timeStr}</td>
         <td style="color: var(--green)">${m.status || 'open'}</td>
       </tr>

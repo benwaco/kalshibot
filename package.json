@@ -5,7 +5,8 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "legacy": "node kalshi-bot.js",
+    "legacy": "node legacy-deprecated.js",
+    "test": "node --test",
     "dev": "node server.js",
     "backtest": "node backtest/backtest.js",
     "backtest:verbose": "node backtest/backtest.js --verbose",
@@ -24,6 +25,7 @@
   ],
   "author": "",
   "license": "MIT",
+  "engines": { "node": ">=20" },
   "dependencies": {
     "@supabase/supabase-js": "^2.99.3",
     "axios": "^1.6.0",

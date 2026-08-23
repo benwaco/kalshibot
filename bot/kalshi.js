@@ -1,13 +1,18 @@
 const axios = require('axios');
 const crypto = require('crypto');
 const fs = require('fs');
+const N = require('./kalshi-normalize');
+
+function buildSigningMessage(timestampMs, method, apiPath) {
+  return `${timestampMs}${method.toUpperCase()}${apiPath.split('?')[0]}`;
+}
 
 class KalshiClient {
   constructor(config, state) {
     this.config = config;
     this.state = state;
     this.privateKeyPem = null;
-    this.baseUrl = config.KALSHI_API_BASE || 'https://api.elections.kalshi.com';
+    this.baseUrl = (config.KALSHI_API_BASE || 'https://external-api.kalshi.com').replace(/\/$/, '').replace(/\/trade-api\/v2$/, '');
   }
 
   loadPrivateKey() {
@@ -29,8 +34,7 @@ class KalshiClient {
   generateAuth(method, apiPath) {
     const pem = this.loadPrivateKey();
     const timestampMs = Date.now().toString();
-    const pathWithoutQuery = apiPath.split('?')[0];
-    const message = timestampMs + method + pathWithoutQuery;
+    const message = buildSigningMessage(timestampMs, method, apiPath);
 
     const sign = crypto.createSign('RSA-SHA256');
     sign.update(message);
@@ -53,31 +57,35 @@ class KalshiClient {
   }
 
   async get(apiPath) {
-    const auth = this.generateAuth('GET', apiPath);
-    return axios.get(`${this.baseUrl}${apiPath}`, { ...auth, timeout: 8000 });
+    return this.request('GET', apiPath);
   }
 
   async post(apiPath, body) {
-    const auth = this.generateAuth('POST', apiPath);
-    return axios.post(`${this.baseUrl}${apiPath}`, body, { ...auth, timeout: 8000 });
+    return this.request('POST', apiPath, body);
   }
 
   async delete(apiPath) {
-    const auth = this.generateAuth('DELETE', apiPath);
-    return axios.delete(`${this.baseUrl}${apiPath}`, { ...auth, timeout: 8000 });
+    return this.request('DELETE', apiPath);
+  }
+
+  async request(method, apiPath, body) {
+    const auth = this.generateAuth(method, apiPath);
+    try {
+      return await axios({ method, url: `${this.baseUrl}${apiPath}`, data: body, ...auth, timeout: 8000 });
+    } catch (error) {
+      const data = error.response?.data || {};
+      const detail = data.error || data;
+      const code = detail.code || 'unknown';
+      const message = detail.message || error.message;
+      console.error(`[Kalshi] ${method} ${apiPath.split('?')[0]} failed: HTTP ${error.response?.status || 'network'} | code=${code} | message=${message}`);
+      throw error;
+    }
   }
 
   async fetchBalance() {
     try {
       const resp = await this.get('/trade-api/v2/portfolio/balance');
-      const totalCents = resp.data.balance;
-      const reservedCents = resp.data.payout || 0;
-
-      const balance = {
-        total: totalCents / 100,
-        available: (totalCents - reservedCents) / 100,
-        reserved: reservedCents / 100,
-      };
+      const balance = N.normalizeBalance(resp.data);
 
       this.state.updateBalance(balance);
       this.state.updateKalshiConnection(true);
@@ -91,29 +99,13 @@ class KalshiClient {
   async discoverMarkets(seriesTicker) {
     const apiPath = `/trade-api/v2/markets?series_ticker=${seriesTicker}&limit=20&status=open`;
     const resp = await this.get(apiPath);
-    return resp.data.markets || [];
+    return (resp.data.markets || []).map(N.normalizeMarket);
   }
 
   async fetchMarket(ticker) {
     try {
       const resp = await this.get(`/trade-api/v2/markets/${ticker}`);
-      const m = resp.data.market;
-      return {
-        ticker: m.ticker,
-        status: m.status,
-        result: m.result,
-        yesBid: m.yes_bid / 100,
-        yesAsk: m.yes_ask / 100,
-        noBid: m.no_bid / 100,
-        noAsk: m.no_ask / 100,
-        lastPrice: m.last_price / 100,
-        yesBidCents: m.yes_bid,
-        yesAskCents: m.yes_ask,
-        noBidCents: m.no_bid,
-        noAskCents: m.no_ask,
-        openTime: new Date(m.open_time).getTime(),
-        closeTime: new Date(m.close_time).getTime(),
-      };
+      return N.normalizeMarket(resp.data.market);
     } catch (error) {
       if (error.response?.status === 404) return null;
       throw error;
@@ -121,17 +113,17 @@ class KalshiClient {
   }
 
   async placeOrder(orderData) {
-    const resp = await this.post('/trade-api/v2/portfolio/orders', orderData);
-    return resp.data.order;
+    const resp = await this.post('/trade-api/v2/portfolio/events/orders', orderData);
+    return N.normalizePlacement(resp.data.order || resp.data);
   }
 
   async getOrder(orderId) {
-    const resp = await this.get(`/trade-api/v2/portfolio/orders/${orderId}`);
-    return resp.data.order;
+    const resp = await this.get(`/trade-api/v2/portfolio/orders/${encodeURIComponent(orderId)}`);
+    return N.normalizeOrder(resp.data.order);
   }
 
   async cancelOrder(orderId) {
-    const resp = await this.delete(`/trade-api/v2/portfolio/orders/${orderId}`);
+    const resp = await this.delete(`/trade-api/v2/portfolio/events/orders/${encodeURIComponent(orderId)}`);
     return resp.data;
   }
 
@@ -139,11 +131,12 @@ class KalshiClient {
   async fetchPositions(seriesTicker) {
     try {
       // Fetch ALL unsettled positions (ticker filter requires exact market ticker, not series)
-      const apiPath = `/trade-api/v2/portfolio/positions?settlement_status=unsettled&limit=200`;
-      const resp = await this.get(apiPath);
-      const all = resp.data.market_positions || [];
-      // Filter client-side to our series only
-      return all.filter(p => p.ticker && p.ticker.startsWith(seriesTicker));
+      const all = []; let cursor = '';
+      do {
+        const apiPath = `/trade-api/v2/portfolio/positions?settlement_status=unsettled&limit=200${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
+        const resp = await this.get(apiPath); all.push(...(resp.data.market_positions || [])); cursor = resp.data.cursor || '';
+      } while (cursor);
+      return all.map(N.normalizePosition).filter(p => p.ticker && (p.ticker === seriesTicker || p.ticker.startsWith(`${seriesTicker}-`)));
     } catch (error) {
       console.error('[Kalshi] Failed to fetch positions:', error.message);
       return [];
@@ -151,21 +144,13 @@ class KalshiClient {
   }
 
   // Sell existing position (for take-profit before settlement)
-  async sellPosition(ticker, side, count, priceCents) {
-    const orderData = {
-      ticker,
-      action: 'sell',
-      side,
-      count,
-      type: 'limit',
-      client_order_id: `sell-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`,
-    };
+  buildOrder(intent) { return N.intentToV2(intent); }
 
-    if (side === 'yes') orderData.yes_price = priceCents;
-    else orderData.no_price = priceCents;
-
-    return this.placeOrder(orderData);
+  async sellPosition(ticker, side, count, priceDecimal) {
+    return this.placeOrder(this.buildOrder({ ticker, action: 'sell', outcomeSide: side, count, priceDecimal,
+      clientOrderId: `sell-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` }));
   }
 }
 
 module.exports = KalshiClient;
+module.exports.buildSigningMessage = buildSigningMessage;
